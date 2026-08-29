@@ -1,0 +1,823 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Temporal Failure Lab</title>
+  <style>
+    :root {
+      --bg:      #0d1117;
+      --surface: #161b22;
+      --border:  #30363d;
+      --text:    #c9d1d9;
+      --muted:   #8b949e;
+      --green:   #3fb950;
+      --yellow:  #d29922;
+      --orange:  #e3742e;
+      --blue:    #388bfd;
+      --purple:  #bc8cff;
+      --red:     #f85149;
+      --teal:    #39d353;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'SF Mono', 'Fira Mono', 'Cascadia Code', Menlo, monospace;
+      font-size: 13px;
+      height: 100vh;
+      display: grid;
+      grid-template-rows: 44px 1fr 28px 160px;
+      overflow: hidden;
+    }
+
+    /* ── Header ── */
+    header {
+      border-bottom: 1px solid var(--border);
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .title { font-size: 14px; font-weight: 600; }
+    .title em { color: var(--blue); font-style: normal; }
+    .ws-indicator { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
+    .ws-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--red); flex-shrink: 0; }
+    .ws-dot.on { background: var(--green); animation: pulse 2s infinite; }
+    @keyframes pulse { 0%,100%{ opacity:1 } 50%{ opacity:.5 } }
+
+    /* ── Layout ── */
+    main {
+      display: grid;
+      grid-template-columns: 290px 1fr;
+      overflow: hidden;
+    }
+
+    /* ── Sidebar ── */
+    .sidebar {
+      border-right: 1px solid var(--border);
+      padding: 16px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .section-label {
+      font-size: 10px; font-weight: 700; letter-spacing: .1em;
+      text-transform: uppercase; color: var(--muted); margin-bottom: 10px;
+    }
+    .btn {
+      display: block; width: 100%;
+      padding: 9px 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit; font-size: 13px;
+      cursor: pointer; text-align: left; border-radius: 4px;
+      transition: border-color .12s, background .12s;
+      margin-bottom: 7px;
+    }
+    .btn:hover { border-color: var(--blue); background: #1c2333; }
+    .btn .label { font-weight: 600; }
+    .btn .desc  { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .btn.accent { border-color: var(--blue); }
+    .btn.accent .label { color: var(--blue); }
+    .btn.warn { border-color: var(--yellow); }
+    .btn.warn .label { color: var(--yellow); }
+
+    /* ── Relay controls ── */
+    .relay-status {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 10px 12px;
+    }
+    .relay-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+    .relay-label { color: var(--muted); font-size: 12px; }
+    .relay-badge {
+      font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 3px;
+    }
+    .relay-badge.running { background: #0d2012; color: var(--green); }
+    .relay-badge.paused  { background: #2d2400; color: var(--yellow); }
+    .relay-actions { display: flex; gap: 6px; }
+    .act-sm {
+      flex: 1; padding: 4px 0; border-radius: 3px;
+      border: 1px solid var(--border); background: transparent;
+      font-family: inherit; font-size: 11px; cursor: pointer;
+      color: var(--text); transition: background .12s;
+    }
+    .act-sm:hover { background: #1c2333; border-color: var(--blue); }
+    .act-sm.pause-btn { border-color: var(--yellow); color: var(--yellow); }
+    .act-sm.pause-btn:hover { background: #2d2400; }
+    .act-sm.resume-btn { border-color: var(--green); color: var(--green); }
+    .act-sm.resume-btn:hover { background: #0d2012; }
+
+    /* ── T-01 result card ── */
+    .t01-card { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 12px; display: none; }
+    .t01-card.show { display: block; }
+    .t01-row { display: flex; justify-content: space-between; padding: 3px 0; }
+    .t01-key { color: var(--muted); }
+    .t01-val { font-weight: 600; color: var(--muted); }
+    .t01-val.ok  { color: var(--green); }
+    .t01-val.bad { color: var(--red); }
+    .t01-val.spin::after { content: '…'; animation: blink 1s step-start infinite; }
+    @keyframes blink { 50%{ opacity:0 } }
+    .t01-delta { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); text-align: center; font-weight: 700; font-size: 14px; color: var(--blue); }
+
+    /* ── Right panel: tabs ── */
+    .right-panel { display: flex; flex-direction: column; overflow: hidden; }
+    .tabs { display: flex; border-bottom: 1px solid var(--border); padding: 0 16px; flex-shrink: 0; }
+    .tab-btn {
+      background: none; border: none; border-bottom: 2px solid transparent;
+      color: var(--muted); font-family: inherit; font-size: 12px; font-weight: 600;
+      padding: 10px 14px; cursor: pointer; letter-spacing: .03em;
+      transition: color .12s, border-color .12s;
+      margin-bottom: -1px;
+    }
+    .tab-btn:hover { color: var(--text); }
+    .tab-btn.active { color: var(--text); border-bottom-color: var(--blue); }
+    .tab-count { color: var(--muted); font-weight: 400; margin-left: 5px; font-size: 11px; }
+    .tab-panel { display: none; overflow-y: auto; flex: 1; padding: 16px; }
+    .tab-panel.active { display: block; }
+
+    /* ── Orders ── */
+    .empty { color: var(--muted); text-align: center; padding: 32px 0; }
+    .order-card { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 12px 14px; margin-bottom: 10px; }
+    .order-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+    .order-id  { font-weight: 700; color: var(--blue); font-size: 12px; }
+    .order-amt { color: var(--muted); font-size: 12px; }
+    .timeline  { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+    .badge { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 3px; }
+    .arrow { color: var(--border); }
+    .s-pending         { background:#2d2400; color:var(--yellow); }
+    .s-payment_pending { background:#2d1800; color:var(--orange); }
+    .s-paid            { background:#1e0d33; color:var(--purple); }
+    .s-reserved        { background:#0d1f33; color:var(--blue);   }
+    .s-confirmed       { background:#0d2012; color:var(--green);  }
+    .s-shipped         { background:#0d2012; color:var(--teal);   }
+    .s-failed          { background:#2d0d0d; color:var(--red);    }
+    .s-cancelled       { background:#1c1c1c; color:var(--muted);  }
+    .order-actions { display: flex; gap: 6px; }
+    .act {
+      padding: 3px 10px; border-radius: 3px;
+      border: 1px solid var(--border); background: transparent;
+      font-family: inherit; font-size: 11px; cursor: pointer; transition: background .12s;
+    }
+    .act.ok   { border-color:var(--green);  color:var(--green);  }
+    .act.ok:hover { background:#0d2012; }
+    .act.fail { border-color:var(--red);    color:var(--red);    }
+    .act.fail:hover { background:#2d0d0d; }
+
+    /* ── Outbox tab ── */
+    .outbox-header { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+    .ob-count { font-size: 12px; }
+    .ob-count span { font-weight: 700; }
+    .ob-count .p { color: var(--yellow); }
+    .ob-count .s { color: var(--green); }
+    .ob-count .f { color: var(--red); }
+    .ob-table { width: 100%; border-collapse: collapse; }
+    .ob-table th {
+      text-align: left; font-size: 10px; font-weight: 700; letter-spacing: .07em;
+      text-transform: uppercase; color: var(--muted);
+      padding: 0 8px 8px; border-bottom: 1px solid var(--border);
+    }
+    .ob-table td { padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    .ob-table tr:last-child td { border-bottom: none; }
+    .ob-table tr:hover td { background: var(--surface); }
+    .ob-status { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 3px; }
+    .ob-pending { background:#2d2400; color:var(--yellow); }
+    .ob-sent    { background:#0d2012; color:var(--green);  }
+    .ob-failed  { background:#2d0d0d; color:var(--red);    }
+    .ob-id { color: var(--blue); font-size: 11px; }
+    .ob-type { color: var(--text); }
+    .ob-corr { color: var(--muted); font-size: 11px; }
+    .ob-ts { color: var(--muted); font-size: 11px; white-space: nowrap; }
+    .ob-lag { color: var(--purple); font-size: 11px; font-weight: 600; }
+
+    /* ── Log ── */
+    .log-bar { background: var(--surface); border-top: 1px solid var(--border); padding: 0 16px; display: flex; align-items: center; justify-content: space-between; }
+    .log-bar span { font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+    .log-bar button { background: none; border: none; color: var(--muted); font-family: inherit; font-size: 11px; cursor: pointer; }
+    .log-bar button:hover { color: var(--text); }
+    .event-log { overflow-y: auto; padding: 6px 16px 8px; display: flex; flex-direction: column-reverse; }
+    .le { display: flex; gap: 10px; padding: 1.5px 0; line-height: 1.6; }
+    .le-time { color: var(--muted); flex-shrink: 0; width: 70px; }
+    .le-src  { flex-shrink: 0; width: 32px; font-weight: 700; font-size: 11px; }
+    .le-src.ws  { color: var(--purple); }
+    .le-src.api { color: var(--blue); }
+    .le-src.sys { color: var(--muted); }
+    .le-id   { color: var(--blue); flex-shrink: 0; min-width: 72px; }
+    .le-msg  { color: var(--text); }
+    .le-detail { color: var(--muted); }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="title">⏱ <em>Temporal</em> Failure Lab</div>
+  <div class="ws-indicator">
+    <div class="ws-dot" id="wsDot"></div>
+    <span id="wsLabel">connecting…</span>
+  </div>
+</header>
+
+<main>
+  <!-- Sidebar -->
+  <div class="sidebar">
+    <div>
+      <div class="section-label">Scenarios</div>
+      <button class="btn" onclick="runCreate()">
+        <div class="label">+ Create Order</div>
+        <div class="desc">POST /orders with random payload</div>
+      </button>
+      <button class="btn accent" onclick="runT01()">
+        <div class="label">T-01 — ES Gap</div>
+        <div class="desc">Direct lookup vs search — measure delay</div>
+      </button>
+      <button class="btn accent" onclick="runT02()">
+        <div class="label">T-02 — Duplicate Webhook</div>
+        <div class="desc">Pay twice, check idempotency</div>
+      </button>
+      <button class="btn warn" onclick="runT05()">
+        <div class="label">T-05 — Outbox: Relay Pause</div>
+        <div class="desc">Create order with relay paused — event stuck</div>
+      </button>
+      <button class="btn warn" onclick="runT06()">
+        <div class="label">T-06 — DLQ: Inventory Failure</div>
+        <div class="desc">Consumer throws → order stuck at paid, no signal</div>
+      </button>
+      <button class="btn warn" onclick="runT07()">
+        <div class="label">T-07 — Rebalancing Window</div>
+        <div class="desc">Consumer paused → pipeline frozen, no errors</div>
+      </button>
+    </div>
+
+    <div>
+      <div class="section-label">Kafka Consumer</div>
+      <div class="relay-status">
+        <div class="relay-row">
+          <span class="relay-label">Status</span>
+          <span class="relay-badge running" id="kafkaBadge">running</span>
+        </div>
+        <div class="relay-actions">
+          <button class="act-sm pause-btn"  onclick="pauseKafka()">Pause</button>
+          <button class="act-sm resume-btn" onclick="resumeKafka()">Resume</button>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-label">Outbox Relay</div>
+      <div class="relay-status">
+        <div class="relay-row">
+          <span class="relay-label">Status</span>
+          <span class="relay-badge running" id="relayBadge">running</span>
+        </div>
+        <div class="relay-actions">
+          <button class="act-sm pause-btn"  onclick="pauseRelay()">Pause</button>
+          <button class="act-sm resume-btn" onclick="resumeRelay()">Resume</button>
+          <button class="act-sm"            onclick="triggerRelay()">Run once</button>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-label">T-01 Result</div>
+      <div class="t01-card" id="t01Card">
+        <div class="t01-row">
+          <span class="t01-key">GET /orders/:id</span>
+          <span class="t01-val" id="t01Direct">—</span>
+        </div>
+        <div class="t01-row">
+          <span class="t01-key">GET /orders/search</span>
+          <span class="t01-val" id="t01Search">—</span>
+        </div>
+        <div class="t01-delta" id="t01Delta"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right panel with tabs -->
+  <div class="right-panel">
+    <div class="tabs">
+      <button class="tab-btn active" onclick="switchTab('orders')" id="tab-orders">
+        Orders <span class="tab-count" id="ordersCount">0</span>
+      </button>
+      <button class="tab-btn" onclick="switchTab('outbox')" id="tab-outbox">
+        Outbox <span class="tab-count" id="outboxCount">0</span>
+      </button>
+      <button class="tab-btn" onclick="switchTab('dlq')" id="tab-dlq">
+        DLQ <span class="tab-count" id="dlqCount">0</span>
+      </button>
+    </div>
+
+    <!-- Orders tab -->
+    <div class="tab-panel active" id="panel-orders">
+      <div class="empty" id="emptyMsg">No orders yet — run a scenario</div>
+      <div id="ordersList"></div>
+    </div>
+
+    <!-- Outbox tab -->
+    <div class="tab-panel" id="panel-outbox">
+      <div class="outbox-header">
+        <span class="ob-count">Pending: <span class="p" id="obPending">0</span></span>
+        <span class="ob-count">Sent: <span class="s" id="obSent">0</span></span>
+        <span class="ob-count">Failed: <span class="f" id="obFailed">0</span></span>
+      </div>
+      <div class="empty" id="obEmpty">No outbox entries yet</div>
+      <table class="ob-table" id="obTable" style="display:none">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Event</th>
+            <th>Correlation</th>
+            <th>Status</th>
+            <th>Created</th>
+            <th>Lag</th>
+          </tr>
+        </thead>
+        <tbody id="obBody"></tbody>
+      </table>
+    </div>
+
+    <!-- DLQ tab -->
+    <div class="tab-panel" id="panel-dlq">
+      <div class="outbox-header">
+        <span class="ob-count">Total: <span class="f" id="dlqTotal">0</span></span>
+        <button class="act-sm" style="margin-left:auto" onclick="pollDLQ()">Refresh</button>
+      </div>
+      <div class="empty" id="dlqEmpty">No DLQ entries — consumer is healthy</div>
+      <table class="ob-table" id="dlqTable" style="display:none">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Topic</th>
+            <th>Error</th>
+            <th>Retries</th>
+            <th>Created</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="dlqBody"></tbody>
+      </table>
+    </div>
+  </div>
+</main>
+
+<div class="log-bar">
+  <span>Event Log</span>
+  <button onclick="clearLog()">clear</button>
+</div>
+<div class="event-log" id="eventLog"></div>
+
+<script>
+  // ── State ────────────────────────────────────────────────────────────────────
+  const orders  = new Map()  // id → { data, history: [{status, ts}] }
+  const logRows = []
+  let ws = null
+  let relayPaused = false
+
+  // ── WebSocket ────────────────────────────────────────────────────────────────
+  function initWS() {
+    ws = new WebSocket('ws://localhost:3002')
+    ws.onopen    = () => { setWS(true);  log('sys', null, 'WebSocket connected', '') }
+    ws.onclose   = () => { setWS(false); log('sys', null, 'WS disconnected — retry in 3s', ''); setTimeout(initWS, 3000) }
+    ws.onerror   = () => setWS(false)
+    ws.onmessage = ({ data }) => { try { onWsMsg(JSON.parse(data)) } catch {} }
+  }
+
+  function setWS(on) {
+    document.getElementById('wsDot').className   = 'ws-dot' + (on ? ' on' : '')
+    document.getElementById('wsLabel').textContent = on ? 'WS Connected' : 'WS Disconnected'
+  }
+
+  function onWsMsg({ type, orderId, status, timestamp }) {
+    log('ws', orderId, type, `→ ${status}`)
+    const entry = orders.get(orderId)
+    if (!entry) return
+    entry.data.status = status
+    entry.history.push({ status, ts: timestamp })
+    renderOrders()
+  }
+
+  // ── API ──────────────────────────────────────────────────────────────────────
+  async function POST(path, body) {
+    const r = await fetch(path, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) })
+    return { status: r.status, data: await r.json() }
+  }
+  async function GET(path) {
+    const r = await fetch(path)
+    return { status: r.status, data: await r.json() }
+  }
+
+  // ── Scenarios ────────────────────────────────────────────────────────────────
+  async function runCreate() {
+    const body = {
+      customerId:     'c-' + rnd(),
+      items:          [{ productId: 'p-' + rnd(), quantity: 1, price: +(Math.random() * 90 + 10).toFixed(2) }],
+      idempotencyKey: crypto.randomUUID(),
+    }
+    log('api', null, 'POST /orders', '')
+    const { status, data } = await POST('/orders', body)
+    if (status === 201) {
+      log('api', data.id, `201 Created`, `$${data.totalAmount}`)
+      orders.set(data.id, { data, history: [{ status: 'pending', ts: data.createdAt }] })
+      renderOrders()
+      return data
+    }
+    log('api', null, `Error ${status}`, '')
+    return null
+  }
+
+  async function payOrder(orderId, success) {
+    const entry = orders.get(orderId)
+    if (!entry) return null
+    const payload = {
+      orderId,
+      paymentId:      crypto.randomUUID(),
+      status:         success ? 'success' : 'failed',
+      amount:         entry.data.totalAmount,
+      timestamp:      new Date().toISOString(),
+      idempotencyKey: entry.data.idempotencyKey,
+    }
+    log('api', orderId, 'POST /webhooks/payment', success ? 'success' : 'failed')
+    const { status } = await POST('/webhooks/payment', payload)
+    log('api', orderId, `${status}`, '')
+    return payload
+  }
+
+  async function runT01() {
+    const card     = document.getElementById('t01Card')
+    const directEl = document.getElementById('t01Direct')
+    const searchEl = document.getElementById('t01Search')
+    const deltaEl  = document.getElementById('t01Delta')
+
+    card.classList.add('show')
+    directEl.className = 't01-val spin'; directEl.textContent = ''
+    searchEl.className = 't01-val spin'; searchEl.textContent = ''
+    deltaEl.textContent = ''
+
+    log('sys', null, 'T-01: creating order…', '')
+    const order = await runCreate()
+    if (!order) return
+
+    const t0 = Date.now()
+    const dr = await GET(`/orders/${order.id}`)
+    const directMs = Date.now() - t0
+    directEl.className = dr.data.id ? 't01-val ok' : 't01-val bad'
+    directEl.textContent = dr.data.id ? `✓ ${directMs}ms` : '✗'
+    log('sys', order.id, `Direct: found in ${directMs}ms`, '')
+
+    const tS = Date.now()
+    let searchMs = null, attempts = 0
+    log('sys', order.id, 'ES search: polling…', '')
+    while (searchMs === null && (Date.now() - tS) < 6000) {
+      const { data } = await GET(`/orders/search?status=pending`)
+      attempts++
+      if (Array.isArray(data) && data.some(o => o.id === order.id)) {
+        searchMs = Date.now() - tS
+      } else {
+        await sleep(200)
+      }
+    }
+
+    if (searchMs !== null) {
+      searchEl.className = 't01-val ok'
+      searchEl.textContent = `✓ ${searchMs}ms`
+      const gap = searchMs - directMs
+      deltaEl.textContent = gap > 20 ? `ES lag: +${gap}ms` : 'no lag observed'
+      log('sys', order.id, `ES: found after ${searchMs}ms (${attempts} polls)`, `gap +${gap}ms`)
+    } else {
+      searchEl.className = 't01-val bad'
+      searchEl.textContent = '✗ timeout'
+    }
+  }
+
+  async function runT02() {
+    log('sys', null, 'T-02: creating order for duplicate webhook test…', '')
+    const order = await runCreate()
+    if (!order) return
+
+    log('sys', order.id, 'Sending webhook #1…', '')
+    const payload = await payOrder(order.id, true)
+    await sleep(300)
+
+    log('sys', order.id, 'Sending webhook #2 (duplicate)…', '')
+    const { status } = await POST('/webhooks/payment', payload)
+    log('sys', order.id, `Duplicate response: ${status}`, '')
+
+    await sleep(600)
+    const { data: final } = await GET(`/orders/${order.id}`)
+    const ok = ['paid', 'reserved', 'confirmed'].includes(final.status)
+    log('sys', order.id, `Final status: ${final.status}`, ok ? '✓ idempotent' : '✗ broken')
+  }
+
+  async function runT05() {
+    log('sys', null, 'T-05: pausing relay…', '')
+    await pauseRelay()
+
+    log('sys', null, 'Creating order — event will go to outbox only', '')
+    const order = await runCreate()
+    if (!order) return
+
+    log('sys', order.id, 'Relay paused → order.created stuck in outbox', '')
+    log('sys', order.id, 'Check Outbox tab — entry should be pending', '')
+
+    switchTab('outbox')
+    await pollOutbox()
+
+    // After 4 seconds, resume relay to show event flowing
+    await sleep(4000)
+    log('sys', order.id, 'Resuming relay — event will now publish to Kafka…', '')
+    await resumeRelay()
+  }
+
+  async function runT06() {
+    log('sys', null, 'T-06: arming inventory failure…', '')
+    await POST('/dlq/test/fail-next-inventory', {})
+    log('sys', null, 'Next inventory reservation will throw → consumer → DLQ', '')
+
+    log('sys', null, 'Creating order and paying…', '')
+    const order = await runCreate()
+    if (!order) return
+    await payOrder(order.id, true)
+
+    log('sys', order.id, 'Waiting for order to reach paid…', '')
+    // Poll until paid (webhook HTTP path works fine)
+    let attempts = 0
+    while (attempts < 20) {
+      await sleep(300)
+      const { data: o } = await GET(`/orders/${order.id}`)
+      if (o.status === 'paid') {
+        log('sys', order.id, `Order is paid — waiting for inventory consumer to fail…`, '')
+        break
+      }
+      attempts++
+    }
+
+    await sleep(1500)
+
+    const { data: stuck } = await GET(`/orders/${order.id}`)
+    log('sys', order.id, `Order status: ${stuck.status}`, stuck.status === 'paid' ? '⚠ stuck — check DLQ' : stuck.status)
+
+    switchTab('dlq')
+    await pollDLQ()
+    log('sys', order.id, 'Check DLQ tab — entry should show inventory failure', '')
+  }
+
+  async function runT07() {
+    log('sys', null, 'T-07: simulating rebalancing — pausing consumer…', '')
+    await pauseKafka()
+
+    log('sys', null, 'Creating and paying order during rebalancing window…', '')
+    const order = await runCreate()
+    if (!order) return
+    await payOrder(order.id, true)
+
+    log('sys', order.id, 'Waiting for paid (HTTP path, unaffected by rebalancing)…', '')
+    let attempts = 0
+    while (attempts < 20) {
+      await sleep(300)
+      const { data: o } = await GET(`/orders/${order.id}`)
+      if (o.status === 'paid') {
+        log('sys', order.id, 'Order is paid — consumer paused → pipeline frozen', '')
+        break
+      }
+      attempts++
+    }
+
+    await sleep(1000)
+    const { data: stuck } = await GET(`/orders/${order.id}`)
+    log('sys', order.id, `Status during rebalancing: ${stuck.status}`, '⚠ frozen')
+
+    // Hold for 3s to let user see the frozen state
+    await sleep(3000)
+    log('sys', order.id, 'Rebalancing complete — resuming consumer…', '')
+    await resumeKafka()
+    log('sys', order.id, 'Consumer resumed — Kafka backlog will now be processed', '')
+  }
+
+  // ── Relay controls ────────────────────────────────────────────────────────────
+  async function pauseRelay() {
+    await POST('/outbox/pause', {})
+    relayPaused = true
+    updateRelayBadge()
+    log('sys', null, 'Relay paused', '')
+  }
+
+  async function resumeRelay() {
+    await POST('/outbox/resume', {})
+    relayPaused = false
+    updateRelayBadge()
+    log('sys', null, 'Relay resumed', '')
+  }
+
+  async function triggerRelay() {
+    const { data } = await POST('/outbox/relay', {})
+    log('sys', null, `Relay ran: ${data.processed} published, ${data.failed} failed`, '')
+    await pollOutbox()
+  }
+
+  function updateRelayBadge() {
+    const b = document.getElementById('relayBadge')
+    b.textContent = relayPaused ? 'paused' : 'running'
+    b.className = 'relay-badge ' + (relayPaused ? 'paused' : 'running')
+  }
+
+  // ── Kafka consumer controls ───────────────────────────────────────────────────
+  let kafkaPaused = false
+
+  async function pauseKafka() {
+    await POST('/kafka/pause', {})
+    kafkaPaused = true
+    updateKafkaBadge()
+    log('sys', null, 'Kafka consumer paused — rebalancing window open', '')
+  }
+
+  async function resumeKafka() {
+    await POST('/kafka/resume', {})
+    kafkaPaused = false
+    updateKafkaBadge()
+    log('sys', null, 'Kafka consumer resumed — processing backlog', '')
+  }
+
+  function updateKafkaBadge() {
+    const b = document.getElementById('kafkaBadge')
+    if (!b) return
+    b.textContent = kafkaPaused ? 'rebalancing' : 'running'
+    b.className = 'relay-badge ' + (kafkaPaused ? 'paused' : 'running')
+  }
+
+  async function pollKafkaStatus() {
+    const { data } = await GET('/kafka/status').catch(() => ({ data: null }))
+    if (!data) return
+    kafkaPaused = data.consumer?.paused ?? false
+    updateKafkaBadge()
+  }
+
+  // ── Render: Orders ────────────────────────────────────────────────────────────
+  function renderOrders() {
+    const list  = document.getElementById('ordersList')
+    const empty = document.getElementById('emptyMsg')
+    document.getElementById('ordersCount').textContent = orders.size
+
+    empty.style.display = orders.size ? 'none' : 'block'
+
+    list.innerHTML = [...orders.values()].reverse().map(({ data, history }) => {
+      const timeline = history.map(({ status }, i) =>
+        (i ? '<span class="arrow">→</span>' : '') +
+        `<span class="badge s-${status}">${status}</span>`
+      ).join('')
+      return `
+        <div class="order-card">
+          <div class="order-top">
+            <span class="order-id">#${data.id.slice(0,8)}</span>
+            <span class="order-amt">$${data.totalAmount.toFixed(2)}</span>
+          </div>
+          <div class="timeline">${timeline}</div>
+          <div class="order-actions">
+            <button class="act ok"   onclick="payOrder('${data.id}', true)">Pay ✓</button>
+            <button class="act fail" onclick="payOrder('${data.id}', false)">Pay ✗</button>
+          </div>
+        </div>`
+    }).join('')
+  }
+
+  // ── Render: Outbox ────────────────────────────────────────────────────────────
+  async function pollOutbox() {
+    const { data } = await GET('/outbox')
+    if (!data) return
+
+    relayPaused = data.relay?.paused ?? relayPaused
+    updateRelayBadge()
+
+    const c = data.counts ?? {}
+    document.getElementById('obPending').textContent = c.pending ?? 0
+    document.getElementById('obSent').textContent    = c.sent    ?? 0
+    document.getElementById('obFailed').textContent  = c.failed  ?? 0
+    document.getElementById('outboxCount').textContent = c.total ?? 0
+
+    const entries = data.entries ?? []
+    const empty   = document.getElementById('obEmpty')
+    const table   = document.getElementById('obTable')
+
+    if (entries.length === 0) {
+      empty.style.display = 'block'
+      table.style.display = 'none'
+      return
+    }
+    empty.style.display = 'none'
+    table.style.display = 'table'
+
+    document.getElementById('obBody').innerHTML = entries.slice(0, 50).map(e => {
+      const lag = e.publishedAt
+        ? `+${Date.parse(e.publishedAt) - Date.parse(e.createdAt)}ms`
+        : (e.status === 'pending' ? `+${Date.now() - Date.parse(e.createdAt)}ms…` : '—')
+      return `
+        <tr>
+          <td class="ob-id">#${e.id.slice(0,8)}</td>
+          <td class="ob-type">${e.eventType}</td>
+          <td class="ob-corr">#${e.correlationId.slice(0,8)}</td>
+          <td><span class="ob-status ob-${e.status}">${e.status}</span></td>
+          <td class="ob-ts">${e.createdAt.slice(11,19)}</td>
+          <td class="ob-lag">${lag}</td>
+        </tr>`
+    }).join('')
+  }
+
+  // ── DLQ ───────────────────────────────────────────────────────────────────────
+  async function pollDLQ() {
+    const { data } = await GET('/dlq')
+    if (!data) return
+
+    const entries = data.entries ?? []
+    document.getElementById('dlqTotal').textContent = entries.length
+    document.getElementById('dlqCount').textContent = entries.length
+
+    const empty = document.getElementById('dlqEmpty')
+    const table = document.getElementById('dlqTable')
+
+    if (entries.length === 0) {
+      empty.style.display = 'block'
+      table.style.display = 'none'
+      return
+    }
+    empty.style.display = 'none'
+    table.style.display = 'table'
+
+    document.getElementById('dlqBody').innerHTML = entries.map(e => `
+      <tr>
+        <td class="ob-id">#${e.id.slice(0,8)}</td>
+        <td class="ob-type">${e.topic.split('.').slice(-1)[0]}</td>
+        <td class="ob-corr" style="color:var(--red);max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${e.error}">${e.error}</td>
+        <td class="ob-ts">${e.retryCount}</td>
+        <td class="ob-ts">${e.createdAt.slice(11,19)}</td>
+        <td>
+          <button class="act-sm resume-btn" onclick="replayDLQ('${e.id}')">Replay</button>
+          <button class="act-sm pause-btn" style="margin-left:4px" onclick="discardDLQ('${e.id}')">Discard</button>
+        </td>
+      </tr>`).join('')
+  }
+
+  async function replayDLQ(id) {
+    log('sys', null, `Replaying DLQ entry #${id.slice(0,8)}…`, '')
+    const { data, status } = await POST(`/dlq/${id}/replay`, {})
+    if (data.replayed) {
+      log('sys', null, `DLQ replay success — entry removed`, '')
+    } else {
+      log('sys', null, `DLQ replay failed: ${data.error}`, '')
+    }
+    await pollDLQ()
+  }
+
+  async function discardDLQ(id) {
+    await fetch(`/dlq/${id}`, { method: 'DELETE' })
+    log('sys', null, `DLQ entry #${id.slice(0,8)} discarded`, '')
+    await pollDLQ()
+  }
+
+  // ── Tabs ──────────────────────────────────────────────────────────────────────
+  function switchTab(name) {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'))
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'))
+    document.getElementById('tab-' + name).classList.add('active')
+    document.getElementById('panel-' + name).classList.add('active')
+    if (name === 'outbox') pollOutbox()
+    if (name === 'dlq') pollDLQ()
+  }
+
+  // ── Event Log ────────────────────────────────────────────────────────────────
+  function log(src, orderId, msg, detail) {
+    const ts = new Date().toTimeString().slice(0, 8)
+    logRows.unshift({ ts, src, orderId, msg, detail })
+    renderLog()
+  }
+
+  function renderLog() {
+    document.getElementById('eventLog').innerHTML = logRows.map(
+      ({ ts, src, orderId, msg, detail }) => `
+        <div class="le">
+          <span class="le-time">${ts}</span>
+          <span class="le-src ${src}">${src.toUpperCase()}</span>
+          <span class="le-id">${orderId ? '#' + orderId.slice(0,8) : ''}</span>
+          <span class="le-msg">${msg}</span>
+          ${detail ? `<span class="le-detail">${detail}</span>` : ''}
+        </div>`
+    ).join('')
+  }
+
+  function clearLog() { logRows.length = 0; renderLog() }
+
+  // ── Utils ────────────────────────────────────────────────────────────────────
+  const sleep = ms => new Promise(r => setTimeout(r, ms))
+  const rnd   = () => Math.random().toString(36).slice(2, 6)
+
+  // ── Boot ─────────────────────────────────────────────────────────────────────
+  initWS()
+  renderOrders()
+  setInterval(pollOutbox, 1500)
+  setInterval(pollDLQ, 2000)
+  setInterval(pollKafkaStatus, 2000)
+</script>
+</body>
+</html>
