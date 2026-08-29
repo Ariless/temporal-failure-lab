@@ -8,6 +8,11 @@ export const config = {
     brokers: [process.env.KAFKA_BROKER ?? 'localhost:9092'],
     clientId: 'temporal-failure-lab',
     groupId:  'order-processor',
+    // How long a paused consumer may take to resume and drain its backlog.
+    // Real rebalancing windows run 5-30s (T-07); measured here at roughly 2s
+    // and variable. Tests waiting on the pipeline budget from this, never from
+    // the Elasticsearch refresh interval — those measure different things.
+    recoveryBudgetMs: parseInt(process.env.KAFKA_RECOVERY_BUDGET ?? '20000'),
   },
 
   elasticsearch: {

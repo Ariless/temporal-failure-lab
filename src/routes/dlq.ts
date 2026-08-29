@@ -5,11 +5,9 @@ import {
   removeDLQEntry,
   incrementRetry,
 } from '../dlq/store.js'
-import { setFailNextInventory } from '../services/inventory.js'
-import { handlePaymentWebhook } from '../services/order.service.js'
+import { setFailNextInventory, simulateInventoryReservation } from '../services/inventory.js'
 import { handleInventoryReserved } from '../services/order.service.js'
 import { config } from '../config/env.js'
-import type { PaymentWebhookPayload } from '../types.js'
 
 export const dlqRouter = Router()
 
@@ -35,7 +33,14 @@ dlqRouter.post('/:id/replay', async (req: Request<{ id: string }>, res: Response
 
   try {
     if (entry.topic === config.topics.paymentConfirmed) {
-      await handlePaymentWebhook(entry.payload as PaymentWebhookPayload)
+      // Replay the work the consumer failed at, not the webhook that preceded it.
+      // The payment.confirmed consumer reserves inventory (see app.ts); that is
+      // the step that threw and landed here. Calling handlePaymentWebhook instead
+      // hits the idempotency guard — the order is already 'paid', so it returns
+      // immediately, the entry is dropped as "replayed", and the reservation is
+      // never redone. A successful-looking replay that loses the event.
+      const { orderId } = entry.payload as { orderId: string }
+      await simulateInventoryReservation(orderId)
     } else if (entry.topic === config.topics.inventoryReserved) {
       await handleInventoryReserved(entry.correlationId)
     } else {

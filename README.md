@@ -1,5 +1,7 @@
 # temporal-failure-lab
 
+[![CI](https://github.com/Ariless/temporal-failure-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/Ariless/temporal-failure-lab/actions/workflows/ci.yml)
+
 **A deliberately broken async pipeline, and the tests that catch it.** Express + Kafka +
 Elasticsearch + WebSocket, with seven intentional temporal defects and a test suite that proves
 each one — the class of failure where the system is technically working and the tests still lie.
@@ -10,6 +12,7 @@ each one — the class of failure where the system is technically working and th
 | **Intentional defects** | 7 (`T-01`…`T-07`), catalogued in `docs/TEMPORAL_BUGS.md` |
 | **Stack** | TypeScript (`strict`) · Express 5 · KafkaJS · Elasticsearch 8 · `ws` · Vitest |
 | **Infrastructure** | Kafka + Zookeeper + Elasticsearch via `docker-compose` |
+| **Defects found** | 8 unplanted — 5 in the system, 3 in the tests — `docs/DEFECTS_FOUND.md` |
 | **Runnable** | Yes — SUT included, `docker compose up` and `npm test` |
 
 > **Unlike a test suite against a private SUT, this one you can run.** The system under test ships
@@ -91,6 +94,36 @@ invariant the test knows to check.
 
 ---
 
+## Defects found while building this
+
+Seven defects here were planted. Eight more were not — they were found by running the suite against
+live Kafka and Elasticsearch. Five were in the system, three were in the tests, and every one of
+them was sitting behind a passing test run. The full register with evidence is in
+[`docs/DEFECTS_FOUND.md`](docs/DEFECTS_FOUND.md); the two worth reading first:
+
+**A replay that reported success and lost the event.** `POST /dlq/:id/replay` re-ran the payment
+webhook instead of the inventory step that had actually failed. The order was already `paid`, so
+the idempotency guard turned the replay into a no-op — and the endpoint still answered
+`replayed: true` and deleted the DLQ entry. The work was never redone, the order stayed stuck
+forever, and the only record that anything had failed was gone. Every signal a monitoring dashboard
+would look at said recovery had succeeded.
+
+**A test suite that was green because the machine was busy.** Three `T-04` tests waited for an order
+to become searchable as `paid`. Measured, the pipeline moves `paid → confirmed` in about 200ms while
+the ES refresh interval is 1000ms, so that document version never survives to a refresh boundary —
+the state they waited for is not observable at all. They passed only under parallel load, when
+contention slowed the pipeline enough for a refresh to catch it, and went red the moment execution
+became serial and faster.
+
+Fixing them surfaced the sharper version of `T-04`. `handleInventoryReserved()` fires an un-awaited
+index write for `reserved` and then another for `confirmed`, and nothing orders the two. On a clean
+index, of 20 orders driven to `confirmed`, **8 were still indexed as `reserved` five seconds later
+with a refresh explicitly forced** — not lagging, finished and wrong, permanently. The index does
+not merely trail the system of record; it can settle on a different answer and stay there. Numbers
+in [`docs/MEASUREMENTS.md`](docs/MEASUREMENTS.md).
+
+---
+
 ## Running it
 
 Requires Node 20+ and Docker.
@@ -102,6 +135,15 @@ npm run infra:up                  # Kafka + Zookeeper + Elasticsearch
 until curl -sf localhost:9200/_cluster/health | grep -q yellow; do sleep 2; done
 npm run dev                       # API + WebSocket + relay + dashboard
 npm test                          # vitest run
+```
+
+If Kafka exits on startup with `Timed out waiting for connection to Zookeeper`, the stack is
+carrying stale Zookeeper state from an earlier session — the compose file declares no volumes, so
+it lives in the container layer and `up -d` reuses it. Clear it and start clean:
+
+```bash
+npm run infra:reset               # docker compose down -v
+npm run infra:up
 ```
 
 Open **http://localhost:3001** for the dashboard: Orders / Outbox / DLQ tabs, one-click scenarios
@@ -149,6 +191,19 @@ await pollUntil(
 )
 ```
 
+The suite runs **serially** (`fileParallelism: false` in `vitest.config.ts`), and that is a
+correctness requirement rather than a speed setting. Every file talks to one SUT instance with one
+consumer, one relay and one in-memory store, and several scenarios move that state process-wide:
+`POST /kafka/pause` freezes the consumer for everything at once. Run in parallel and the side
+effect lands in whichever file happens to be executing — `T-06` then finds an empty DLQ, because a
+frozen consumer never reaches the code that was supposed to fail. The failure looks like a defect
+in the system and is a defect in the test setup.
+
+A timeout also has to be budgeted from the right quantity. A wait on the pipeline recovering after
+a consumer resume is governed by `config.kafka.recoveryBudgetMs`, not by the Elasticsearch refresh
+interval — sizing it from the refresh made the suite fail on consumer wake-up while reporting a
+problem with Elasticsearch, which is a red run that points at the wrong component.
+
 Timeouts are derived from `src/config/env.ts`, never hardcoded — a magic `3000` is a test that
 breaks when the environment changes. Seven patterns, each with a wrong and a right example, are
 documented in [`docs/TESTING_PATTERNS.md`](docs/TESTING_PATTERNS.md): `pollUntil`, `pollFor`,
@@ -188,5 +243,8 @@ docs/                       architecture, defect catalogue, test patterns
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md) — components, endpoints, status flow, configuration
-- [Defect catalogue](docs/TEMPORAL_BUGS.md) — all seven, with wrong and right tests
+- [Defect catalogue](docs/TEMPORAL_BUGS.md) — the seven planted defects, with wrong and right tests
+- [Defects found](docs/DEFECTS_FOUND.md) — the eight unplanted ones, with the evidence that caught them
+- [Measurements](docs/MEASUREMENTS.md) — what the timings actually are, measured not estimated
 - [Testing patterns](docs/TESTING_PATTERNS.md) — seven patterns and the mistakes they replace
+- [Portfolio narrative](docs/PORTFOLIO_NARRATIVE.md) — the story, and the questions it attracts

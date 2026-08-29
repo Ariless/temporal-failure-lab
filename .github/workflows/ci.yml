@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  typecheck:
+    name: Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Typecheck src, tests and scripts
+        run: npm run typecheck
+
+  tests:
+    name: Temporal suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      # The same compose file the project uses locally — CI and a developer
+      # machine take an identical path to a running pipeline.
+      - name: Start Kafka and Elasticsearch
+        run: docker compose up -d
+
+      - name: Wait for Elasticsearch
+        run: |
+          for i in $(seq 1 90); do
+            if curl -sf localhost:9200/_cluster/health | grep -qE '"status":"(yellow|green)"'; then
+              echo "Elasticsearch ready after ${i}s"; exit 0
+            fi
+            sleep 1
+          done
+          echo "Elasticsearch did not become ready"; exit 1
+
+      - name: Wait for Kafka
+        run: |
+          for i in $(seq 1 90); do
+            if docker compose exec -T kafka kafka-broker-api-versions --bootstrap-server localhost:9092 >/dev/null 2>&1; then
+              echo "Kafka ready after ${i}s"; exit 0
+            fi
+            sleep 1
+          done
+          echo "Kafka did not become ready"; exit 1
+
+      - name: Start the SUT
+        run: |
+          npx tsx src/app.ts > sut.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf localhost:3001/health >/dev/null 2>&1; then
+              echo "SUT healthy after ${i}s"; exit 0
+            fi
+            sleep 1
+          done
+          echo "SUT did not become healthy"; cat sut.log; exit 1
+
+      - name: Run the temporal suite
+        run: npm test
+
+      - name: SUT log
+        if: always()
+        run: cat sut.log || true
+
+      - name: Infrastructure logs on failure
+        if: failure()
+        run: docker compose logs --tail 200

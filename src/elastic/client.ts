@@ -21,6 +21,11 @@ export async function searchOrdersByStatus(status: string): Promise<Order[]> {
   const result = await client.search<Order>({
     index: INDEX,
     query: { match: { status } },
+    // Explicit size: Elasticsearch defaults to 10 hits and truncates silently.
+    // Without this, a caller looking for one specific order stops finding it as
+    // soon as more than ten share the status — and the response gives no hint
+    // that anything was dropped. Not a temporal defect; just a wrong default.
+    size: 1000,
   })
   return result.hits.hits.map(h => h._source as Order)
 }

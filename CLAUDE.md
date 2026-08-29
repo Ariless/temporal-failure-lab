@@ -15,7 +15,7 @@ The following bugs are educational artifacts. Do NOT fix them under any circumst
 | T-01 | `src/elastic/client.ts` — `indexOrder()` without `refresh=true` | ES eventual consistency; polling patterns |
 | T-02 | `src/services/order.service.ts` — idempotency guard | Duplicate webhook handling |
 | T-03 | `src/services/order.service.ts` — `handleInventoryReserved()` | Race condition: inventory before payment |
-| T-04 | `src/routes/orders.ts:71` — fire-and-forget `indexOrder()` | Async write path lag |
+| T-04 | `src/routes/orders.ts:74` — `updateOrderStatus()` fires `indexOrder()` without `await` | Async write path lag |
 | T-05 | `src/outbox/relay.ts` — publish and markSent not atomic | At-least-once delivery |
 | T-06 | `src/services/inventory.ts` — `setFailNextInventory()` makes consumer throw → DLQ | Silent consumer failure |
 | T-07 | `src/kafka/consumer.ts` — `pauseConsumer()` / `resumeConsumer()` simulate rebalancing | Pipeline freeze during rebalancing window |
@@ -47,6 +47,9 @@ npm run test:watch     # vitest watch
 | `tests/helpers/api.ts` | Thin HTTP client for tests |
 | `docs/TEMPORAL_BUGS.md` | Full catalogue of all 7 intentional defects (T-01…T-07) with correct/incorrect test examples |
 | `docs/ARCHITECTURE.md` | System components, API endpoints, order status flow |
+| `docs/DEFECTS_FOUND.md` | The eight unplanted defects found by running the suite — do not confuse with the planted seven |
+| `docs/MEASUREMENTS.md` | Measured timings; check here before claiming anything about how long something takes |
+| `vitest.config.ts` | Serial execution is required — the suite shares one stateful SUT |
 
 ## Ports
 

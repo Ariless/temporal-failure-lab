@@ -6,8 +6,8 @@ import { outboxRouter } from './routes/outbox.js'
 import { dlqRouter } from './routes/dlq.js'
 import { kafkaRouter } from './routes/kafka.js'
 import { errorHandler } from './middleware/error.js'
-import { getProducer } from './kafka/producer.js'
-import { startConsumer } from './kafka/consumer.js'
+import { getProducer, disconnectProducer } from './kafka/producer.js'
+import { startConsumer, disconnectConsumer } from './kafka/consumer.js'
 import { createWsServer } from './websocket/server.js'
 import { startRelay } from './outbox/relay.js'
 import { handlePaymentWebhook } from './services/order.service.js'
@@ -55,5 +55,27 @@ async function start(): Promise<void> {
     console.log(`Outbox relay started (${config.outbox.relayIntervalMs}ms interval)`)
   })
 }
+
+// Leave the consumer group on the way out. Without this, killing the process
+// keeps a dead member in the group until the session timeout expires (~30s),
+// and the next start spends that window in a rebalance consuming nothing —
+// a frozen pipeline that looks exactly like T-07 but is only the last run
+// failing to hang up.
+let shuttingDown = false
+async function shutdown(signal: string): Promise<void> {
+  if (shuttingDown) return
+  shuttingDown = true
+  console.log(`${signal} received — leaving the consumer group`)
+  try {
+    await disconnectConsumer()
+    await disconnectProducer()
+  } catch (err) {
+    console.error('Shutdown error:', err)
+  }
+  process.exit(0)
+}
+
+process.on('SIGINT',  () => { void shutdown('SIGINT') })
+process.on('SIGTERM', () => { void shutdown('SIGTERM') })
 
 start().catch(console.error)
