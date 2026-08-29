@@ -4,6 +4,7 @@
 
 import { describe, it, expect } from 'vitest'
 import { post, get } from '../helpers/api.js'
+import { config } from '../../src/config/env.js'
 import { pollUntil } from '../helpers/poll.js'
 import { Order } from '../../src/types.js'
 import { v4 as uuid } from 'uuid'
@@ -32,7 +33,7 @@ describe('Elasticsearch refresh delay', () => {
         return results.some(o => o.id === order.id)
       },
       `order ${order.id} appears in ES search`,
-      { timeoutMs: 5000 }
+      { timeoutMs: config.storeSettleMs }
     )
   })
 })

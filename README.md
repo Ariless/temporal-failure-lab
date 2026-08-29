@@ -8,15 +8,24 @@ each one — the class of failure where the system is technically working and th
 
 | | |
 | --- | --- |
-| **Suite** | 22 tests across 7 files — one file per defect class |
+| **Suite** | 27 tests across 9 files — one per defect class, plus stream delivery and index divergence |
 | **Intentional defects** | 7 (`T-01`…`T-07`), catalogued in `docs/TEMPORAL_BUGS.md` |
 | **Stack** | TypeScript (`strict`) · Express 5 · KafkaJS · Elasticsearch 8 · `ws` · Vitest |
-| **Infrastructure** | Kafka + Zookeeper + Elasticsearch via `docker-compose` |
+| **Infrastructure** | Kafka + Zookeeper + Elasticsearch via `docker compose` |
 | **Defects found** | 8 unplanted — 5 in the system, 3 in the tests — `docs/DEFECTS_FOUND.md` |
 | **Runnable** | Yes — SUT included, `docker compose up` and `npm test` |
 
 > **Unlike a test suite against a private SUT, this one you can run.** The system under test ships
-> with the tests, so every claim below is reproducible on your machine in two commands.
+> with the tests, so every claim below is reproducible on your machine — `npm run infra:up`,
+> `npm run dev`, `npm test`.
+
+![The dashboard measuring T-01: a direct lookup returns in 1ms while the same order takes 732ms to
+become searchable](docs/dashboard.png)
+
+The dashboard measures the hazards live rather than describing them. Above, `T-01`: the same order
+is returned by a direct lookup in **1ms** and takes **732ms** to become searchable — four polls
+before Elasticsearch publishes it. The event log records every step, and the order row shows the
+full chain `pending → paid → reserved → confirmed`.
 
 ---
 
@@ -61,8 +70,9 @@ POST /orders
                                     └── WebSocket broadcast
 ```
 
-Order status flow: `pending → payment_pending → paid → reserved → confirmed → shipped`.
-Any transition may arrive late or out of order. That is the point.
+Order status flow: `pending → payment_pending → paid → reserved → confirmed`. Any transition may
+arrive late or out of order — that is the point. (`shipped` exists in `OrderStatus` but nothing
+sets it; the pipeline terminates at `confirmed`.)
 
 | Service | Port |
 | --- | --- |
@@ -91,6 +101,35 @@ test for each — in [`docs/TEMPORAL_BUGS.md`](docs/TEMPORAL_BUGS.md).
 `T-06` and `T-07` are the interesting ones: the API stays green throughout. `GET /orders/:id`
 returns `200`, no log line fires, and the order simply never advances. The only signal is an
 invariant the test knows to check.
+
+---
+
+## Beyond the seven
+
+Two test files do not belong to any single defect — they check properties that cut across the whole
+pipeline, and both came out of questions the planted defects raised.
+
+**`websocket-delivery.test.ts` — the observer with no history.** Three views of an order already
+have tests: the store, the index and the consumer. The fourth is the WebSocket broadcast, and it
+behaves differently from the others: `broadcast()` writes to whoever is connected at that instant
+and keeps no log. The tests assert that a live subscriber receives all three transitions in
+pipeline order and none of them twice, and pin the absence of replay — a subscriber that connects
+late sees an empty stream and cannot tell "this order had no transitions" from "I was not here for
+them". Anything that needs current state has to ask the store, which is why the dashboard reads
+`GET /orders/:id` rather than trusting the feed.
+
+**`index-divergence.test.ts` — measuring the disagreement instead of asserting it away.** It drives
+a batch of orders to completion, forces a refresh, and compares the two views. What it asserts are
+the invariants that hold regardless of ordering: every order reaches `confirmed` in the store, every
+order is present in the index, and a stale document holds a status the order genuinely passed
+through — reordering can lose the latest write, it cannot invent a status. The divergence rate
+itself is reported, not asserted, so the test stays green if someone ever adds the missing `await`
+and the rate drops to zero.
+
+`GET /kafka/lag` exists for the same reason. During a rebalancing window the API stays healthy and
+orders stop moving; without lag a test can only wait for a status that will never arrive and call
+the timeout a failure. With it, the backlog is a number that can be asserted while it is happening —
+which is what `rebalancing.test.ts` now does.
 
 ---
 
@@ -132,7 +171,7 @@ Requires Node 20+ and Docker.
 npm install
 npm run infra:up                  # Kafka + Zookeeper + Elasticsearch
 # wait for ES:
-until curl -sf localhost:9200/_cluster/health | grep -q yellow; do sleep 2; done
+until curl -sf localhost:9200/_cluster/health | grep -qE '"status":"(yellow|green)"'; do sleep 2; done
 npm run dev                       # API + WebSocket + relay + dashboard
 npm test                          # vitest run
 ```
@@ -178,14 +217,14 @@ The rule the whole suite is built on:
 
 ```ts
 // Wrong — passes locally, flakes in CI:
-await post('/orders', payload)
-const results = await get('/orders/search?status=pending')
-expect(results.body.total).toBe(1)
+const order = await post<Order>('/orders', payload)
+const results = await get<Order[]>('/orders/search?status=pending')
+expect(results.some(o => o.id === order.id)).toBe(true)
 
 // Right — the wait is part of the assertion:
-await post('/orders', payload)
+const order = await post<Order>('/orders', payload)
 await pollUntil(
-  async () => (await get('/orders/search?status=pending')).body.total > 0,
+  async () => (await get<Order[]>('/orders/search?status=pending')).some(o => o.id === order.id),
   'order appears in ES search',
   { timeoutMs: config.elasticsearch.refreshDelay * 3 },
 )
@@ -204,8 +243,10 @@ a consumer resume is governed by `config.kafka.recoveryBudgetMs`, not by the Ela
 interval — sizing it from the refresh made the suite fail on consumer wake-up while reporting a
 problem with Elasticsearch, which is a red run that points at the wrong component.
 
-Timeouts are derived from `src/config/env.ts`, never hardcoded — a magic `3000` is a test that
-breaks when the environment changes. Seven patterns, each with a wrong and a right example, are
+Every timeout in the suite comes from `src/config/env.ts` — `refreshDelay` for Elasticsearch,
+`kafka.recoveryBudgetMs` for the pipeline, `storeSettleMs` for a read of the system of record. A
+magic `3000` is a test that breaks when the environment changes, and worse, one that no longer says
+what it is waiting for. Seven patterns, each with a wrong and a right example, are
 documented in [`docs/TESTING_PATTERNS.md`](docs/TESTING_PATTERNS.md): `pollUntil`, `pollFor`,
 idempotency checks, out-of-order injection, outbox pause/resume, DLQ inspect-and-replay, and
 consumer pause/resume.
@@ -230,12 +271,14 @@ src/
 
 tests/
   helpers/                  pollUntil, pollFor, sleep, HTTP client
-  temporal/                 one file per defect class (T-01…T-07)
+  temporal/                 one file per defect class (T-01…T-07), plus
+                            websocket-delivery and index-divergence
   challenge/                scratch space for find-the-bug mode
 
 public/index.html           dashboard
 scripts/                    challenge, challenge-reveal
-docs/                       architecture, defect catalogue, test patterns
+docs/                       architecture, planted defects, found defects,
+                            measurements, test patterns, portfolio narrative
 ```
 
 ---

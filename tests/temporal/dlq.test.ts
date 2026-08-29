@@ -11,6 +11,7 @@
 
 import { describe, it, expect, beforeEach } from 'vitest'
 import { post, get } from '../helpers/api.js'
+import { config } from '../../src/config/env.js'
 import { pollUntil, sleep } from '../helpers/poll.js'
 import { Order } from '../../src/types.js'
 import { DLQEntry } from '../../src/dlq/store.js'
@@ -58,7 +59,7 @@ describe('T-06: Dead Letter Queue', () => {
     await pollUntil(
       async () => (await get<Order>(`/orders/${order.id}`)).status === 'paid',
       `order ${order.id} reaches paid`,
-      { timeoutMs: 5000 }
+      { timeoutMs: config.storeSettleMs }
     )
 
     // Allow Kafka consumer time to process payment.confirmed → fail → DLQ
@@ -84,7 +85,7 @@ describe('T-06: Dead Letter Queue', () => {
     await pollUntil(
       async () => (await get<Order>(`/orders/${order.id}`)).status === 'paid',
       `order ${order.id} reaches paid`,
-      { timeoutMs: 5000 }
+      { timeoutMs: config.storeSettleMs }
     )
 
     // Wait long enough that confirmed WOULD have arrived if inventory worked
@@ -106,7 +107,7 @@ describe('T-06: Dead Letter Queue', () => {
     await pollUntil(
       async () => (await get<Order>(`/orders/${order.id}`)).status === 'paid',
       `order reaches paid`,
-      { timeoutMs: 5000 }
+      { timeoutMs: config.storeSettleMs }
     )
 
     await sleep(1500)
@@ -130,7 +131,7 @@ describe('T-06: Dead Letter Queue', () => {
         return o.status === 'confirmed' || o.status === 'reserved'
       },
       `order reaches confirmed after DLQ replay`,
-      { timeoutMs: 5000 }
+      { timeoutMs: config.storeSettleMs }
     )
 
     // Entry removed from DLQ after successful replay
@@ -147,7 +148,7 @@ describe('T-06: Dead Letter Queue', () => {
     await pollUntil(
       async () => (await get<Order>(`/orders/${order.id}`)).status === 'paid',
       `order reaches paid`,
-      { timeoutMs: 5000 }
+      { timeoutMs: config.storeSettleMs }
     )
 
     await sleep(1500)

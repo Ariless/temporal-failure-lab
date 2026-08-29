@@ -11,7 +11,7 @@
 
 import { describe, it, expect, afterEach } from 'vitest'
 import { post, get } from '../helpers/api.js'
-import { pollUntil, sleep } from '../helpers/poll.js'
+import { pollUntil, pollFor, sleep } from '../helpers/poll.js'
 import { config } from '../../src/config/env.js'
 import type { Order } from '../../src/types.js'
 import { v4 as uuid } from 'uuid'
@@ -68,7 +68,7 @@ describe('T-07: Consumer group rebalancing window', () => {
     await pollUntil(
       async () => (await get<Order>(`/orders/${order.id}`)).status === 'paid',
       `order ${order.id} reaches paid via HTTP`,
-      { timeoutMs: 5000 }
+      { timeoutMs: config.storeSettleMs }
     )
 
     // Consumer paused → inventory.reserved never published → order stays at 'paid'
@@ -89,7 +89,7 @@ describe('T-07: Consumer group rebalancing window', () => {
     await pollUntil(
       async () => (await get<Order>(`/orders/${order.id}`)).status === 'paid',
       `order ${order.id} reaches paid`,
-      { timeoutMs: 5000 }
+      { timeoutMs: config.storeSettleMs }
     )
 
     // Verify stuck before resume
@@ -126,7 +126,7 @@ describe('T-07: Consumer group rebalancing window', () => {
       pollUntil(
         async () => (await get<Order>(`/orders/${order.id}`)).status === 'paid',
         `order ${order.id} reaches paid`,
-        { timeoutMs: 5000 }
+        { timeoutMs: config.storeSettleMs }
       )
     ))
 
@@ -151,5 +151,53 @@ describe('T-07: Consumer group rebalancing window', () => {
         { timeoutMs: config.elasticsearch.refreshDelay * 15 }
       )
     ))
+  })
+
+  it('consumer lag names the backlog that a status poll can only infer @temporal @t07', async () => {
+    type Lag = { paused: boolean; totalLag: number; topics: { topic: string; lag: number }[] }
+
+    await post('/kafka/resume', {})
+    await pollUntil(
+      async () => (await get<Lag>('/kafka/lag')).totalLag === 0,
+      'lag drains before the test starts',
+      { timeoutMs: config.kafka.recoveryBudgetMs }
+    )
+
+    await post('/kafka/pause', {})
+
+    const order = await createOrder()
+    await payOrder(order)
+
+    // While the consumer is paused the API stays healthy and the order simply
+    // stops moving. Without lag, a test can only wait for a status that will
+    // never arrive and call the timeout a failure. With it, the backlog is a
+    // number that can be asserted while it is happening.
+    const during = await pollFor<Lag>(
+      async () => {
+        const lag = await get<Lag>('/kafka/lag')
+        return lag.totalLag > 0 ? lag : null
+      },
+      'lag reports the paused backlog',
+      { timeoutMs: config.storeSettleMs }
+    )
+
+    expect(during.paused).toBe(true)
+    expect(during.totalLag).toBeGreaterThan(0)
+
+    const stuck = await get<Order>(`/orders/${order.id}`)
+    expect(stuck.status).toBe('paid')
+
+    await post('/kafka/resume', {})
+
+    await pollUntil(
+      async () => (await get<Lag>('/kafka/lag')).totalLag === 0,
+      'lag drains after the rebalancing window closes',
+      { timeoutMs: config.kafka.recoveryBudgetMs }
+    )
+    await pollUntil(
+      async () => (await get<Order>(`/orders/${order.id}`)).status === 'confirmed',
+      'order completes once the consumer catches up',
+      { timeoutMs: config.kafka.recoveryBudgetMs }
+    )
   })
 })

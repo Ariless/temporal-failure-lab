@@ -63,7 +63,7 @@ describe('T-04: Fire-and-forget ES update after status change', () => {
     await pollUntil(
       async () => (await get<Order>(`/orders/${order.id}`)).status === 'paid',
       `order ${order.id} paid in memory`,
-      { timeoutMs: 5000 }
+      { timeoutMs: config.storeSettleMs }
     )
     const memoryMs = Date.now() - tPaid
 
@@ -109,7 +109,7 @@ describe('T-04: Fire-and-forget ES update after status change', () => {
     await pollUntil(
       async () => (await get<Order>(`/orders/${order.id}`)).status === 'paid',
       `order ${order.id} paid in memory`,
-      { timeoutMs: 5000 }
+      { timeoutMs: config.storeSettleMs }
     )
 
     // A naive test would assert on search here and read the old status. Whether
@@ -142,7 +142,7 @@ describe('T-04: Fire-and-forget ES update after status change', () => {
     await pollUntil(
       async () => (await get<Order>(`/orders/${order.id}`)).status === 'paid',
       'paid in memory',
-      { timeoutMs: 5000 }
+      { timeoutMs: config.storeSettleMs }
     )
     await pollUntil(
       async () => (await searchIds('paid')).includes(order.id),

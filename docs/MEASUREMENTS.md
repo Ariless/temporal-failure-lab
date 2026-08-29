@@ -46,6 +46,19 @@ every order had settled in the store, with an explicit `POST /orders/_refresh` f
 **40% of completed orders left the search index disagreeing with the system of record.** Not for a
 second — indefinitely. Waiting longer does not help, because there is no later write coming.
 
+`tests/temporal/index-divergence.test.ts` now measures this on every run rather than leaving it as
+a one-off finding. Over 12 orders per run, three consecutive runs reported:
+
+| Run | Index agrees | Index stale | Rate |
+| --- | --- | --- | --- |
+| 1 | 9 | 3 | 25% |
+| 2 | 6 | 6 | 50% |
+| 3 | 4 | 8 | 67% |
+
+The rate swings with how the two writes happen to interleave. That it is a large fraction rather
+than an edge case does not — across every measurement taken, between a quarter and two thirds of
+completed orders ended up misrepresented in the index.
+
 This is worth stating precisely because it is easy to describe T-04 as "the index lags". It does
 lag, and separately it can settle on the wrong answer forever. A dashboard built on that index
 would show two in five completed orders as still reserving stock.
@@ -119,7 +132,7 @@ this.
 
 | | |
 | --- | --- |
-| Tests | 22 across 7 files |
+| Tests | 27 across 9 files |
 | Runtime | 28–30s against live infrastructure |
 | Execution | serial (`fileParallelism: false`) — see `docs/DEFECTS_FOUND.md` |
-| Stability | three consecutive runs, 22/22 each, on an index already holding 200+ documents |
+| Stability | three consecutive runs, all green, on an index already holding 200+ documents |

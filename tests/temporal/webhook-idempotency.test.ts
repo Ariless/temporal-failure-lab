@@ -5,6 +5,7 @@
 
 import { describe, it, expect } from 'vitest'
 import { post, get } from '../helpers/api.js'
+import { config } from '../../src/config/env.js'
 import { pollUntil } from '../helpers/poll.js'
 import { Order } from '../../src/types.js'
 import { v4 as uuid } from 'uuid'
@@ -37,7 +38,7 @@ describe('Payment webhook idempotency', () => {
         return updated.status === 'paid'
       },
       `order ${order.id} reaches paid status`,
-      { timeoutMs: 5000 }
+      { timeoutMs: config.storeSettleMs }
     )
 
     const final = await get<Order>(`/orders/${order.id}`)

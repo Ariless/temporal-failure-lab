@@ -42,6 +42,11 @@ export const config = {
     recoveryMs:   parseInt(process.env.CB_RECOVERY_MS ?? '5000'),
   },
 
+  // How long to allow for a status to become visible in the in-memory store.
+  // That read is effectively immediate; this is a guard against a wedged
+  // pipeline, not a wait on eventual consistency.
+  storeSettleMs: parseInt(process.env.STORE_SETTLE_MS ?? '5000'),
+
   // Outbox relay — polls pending entries and publishes to Kafka
   outbox: {
     relayIntervalMs: parseInt(process.env.OUTBOX_RELAY_INTERVAL ?? '500'),

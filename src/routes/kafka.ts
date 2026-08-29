@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express'
-import { pauseConsumer, resumeConsumer, isConsumerPaused } from '../kafka/consumer.js'
+import { pauseConsumer, resumeConsumer, isConsumerPaused, getConsumerLag } from '../kafka/consumer.js'
 
 export const kafkaRouter = Router()
 
@@ -9,6 +9,17 @@ kafkaRouter.get('/status', (_req: Request, res: Response) => {
       paused: isConsumerPaused(),
       status: isConsumerPaused() ? 'rebalancing' : 'running',
     },
+  })
+})
+
+// Consumer lag per topic. During a rebalancing window the API stays healthy
+// and orders stop moving; lag is the one number that says so directly.
+kafkaRouter.get('/lag', async (_req: Request, res: Response) => {
+  const topics = await getConsumerLag()
+  res.json({
+    paused: isConsumerPaused(),
+    totalLag: topics.reduce((sum, t) => sum + t.lag, 0),
+    topics,
   })
 })
 

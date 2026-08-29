@@ -11,8 +11,9 @@ the class of failure where every endpoint returns 200, the logs are clean, and t
 anyway.
 
 It is a deliberately broken e-commerce order pipeline: Express, Kafka, Elasticsearch, WebSocket,
-an outbox and a dead letter queue. Seven temporal defects are planted in it, and 22 tests catch
-them. Unlike a suite pointed at a private system, this one ships with the system, so anyone can
+an outbox and a dead letter queue. Seven temporal defects are planted in it, and 27 tests catch
+them — one file per defect, plus two that cut across all of them: WebSocket delivery ordering, and
+how often the search index ends up permanently disagreeing with the system of record. Unlike a suite pointed at a private system, this one ships with the system, so anyone can
 run it in two commands.
 
 The interesting part is not the seven planted defects. It is the eight found while making the

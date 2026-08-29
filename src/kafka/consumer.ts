@@ -34,6 +34,67 @@ export function isConsumerPaused(): boolean {
   return paused
 }
 
+export interface TopicLag {
+  topic: string
+  /** Messages published but not yet committed by this consumer group. */
+  lag: number
+  /** Highest offset in the topic — everything that has been produced. */
+  logEndOffset: number
+  /** Where the group has committed to. -1 when it has committed nothing yet. */
+  committedOffset: number
+}
+
+// Consumer lag, per subscribed topic.
+//
+// Without this, a test that wants to know whether the pipeline is behind can
+// only poll an order and guess. Lag turns "the pipeline is frozen" from an
+// inference drawn after a timeout into a number that can be asserted directly:
+// during a rebalancing window (T-07) lag climbs while the API stays healthy,
+// and a test can watch it climb rather than waiting for a status that will
+// never arrive.
+export async function getConsumerLag(): Promise<TopicLag[]> {
+  if (!consumer) return []
+
+  const admin = kafka.admin()
+  await admin.connect()
+  try {
+    const result: TopicLag[] = []
+
+    for (const topic of subscribedTopics) {
+      const [ends, committed] = await Promise.all([
+        admin.fetchTopicOffsets(topic),
+        admin.fetchOffsets({ groupId: config.kafka.groupId, topics: [topic] }),
+      ])
+
+      const committedByPartition = new Map<number, number>()
+      for (const entry of committed) {
+        for (const part of entry.partitions) {
+          committedByPartition.set(part.partition, parseInt(part.offset))
+        }
+      }
+
+      let lag = 0
+      let logEnd = 0
+      let commit = 0
+      for (const part of ends) {
+        const high = parseInt(part.offset)
+        // A group that has committed nothing reports -1; it is behind by
+        // everything that exists rather than by nothing.
+        const current = committedByPartition.get(part.partition) ?? -1
+        logEnd += high
+        commit += current
+        lag += current < 0 ? high : Math.max(0, high - current)
+      }
+
+      result.push({ topic, lag, logEndOffset: logEnd, committedOffset: commit })
+    }
+
+    return result
+  } finally {
+    await admin.disconnect()
+  }
+}
+
 export async function startConsumer(topics: string[], defaultHandler?: MessageHandler): Promise<void> {
   consumer = kafka.consumer({ groupId: config.kafka.groupId })
   subscribedTopics = [...topics]

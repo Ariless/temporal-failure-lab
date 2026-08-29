@@ -4,6 +4,7 @@
 
 import { describe, it, expect, beforeEach } from 'vitest'
 import { post, get } from '../helpers/api.js'
+import { config } from '../../src/config/env.js'
 import { pollUntil } from '../helpers/poll.js'
 import { Order } from '../../src/types.js'
 import { v4 as uuid } from 'uuid'
@@ -49,7 +50,7 @@ describe('Outbox pattern', () => {
         return entries.some(e => e.correlationId === order.id && e.status === 'sent')
       },
       `outbox entry for ${order.id} marked as sent`,
-      { timeoutMs: 5000 }
+      { timeoutMs: config.storeSettleMs }
     )
   })
 

@@ -59,6 +59,10 @@ DELETE /dlq/:id              — выбросить запись
 POST   /dlq/test/fail-next-inventory — следующий вызов inventory simulator бросит ошибку
 
 GET    /kafka/status             — состояние consumer (running / rebalancing)
+GET    /kafka/lag                — отставание по каждому топику: lag, logEndOffset,
+                                   committedOffset. Во время rebalancing window API
+                                   здоров и заказы не двигаются — это единственное
+                                   число, которое говорит об этом прямо
 POST   /kafka/pause              — симулировать rebalancing window
 POST   /kafka/resume             — симулировать завершение rebalancing
 ```
